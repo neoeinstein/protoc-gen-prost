@@ -15,7 +15,13 @@ mod util;
 
 /// Execute the core _Prost!_ generator from a raw [`CodeGeneratorRequest`]
 pub fn execute(raw_request: &[u8]) -> protoc_gen_prost::Result {
-    let request = CodeGeneratorRequest::decode(raw_request)?;
+    let mut request = CodeGeneratorRequest::decode(raw_request)?;
+    // Sort by path once so comment lookups can binary-search.
+    for file in &mut request.proto_file {
+        if let Some(info) = file.source_code_info.as_mut() {
+            info.location.sort_by(|a, b| a.path.cmp(&b.path));
+        }
+    }
     let params = request.parameter().parse::<Parameters>()?;
 
     let module_request_set = ModuleRequestSet::new(
@@ -185,5 +191,112 @@ impl str::FromStr for Parameters {
         }
 
         Ok(ret_val)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use prost_types::{
+        field_descriptor_proto::{Label, Type},
+        source_code_info::Location,
+        DescriptorProto, FieldDescriptorProto, FileDescriptorProto, MethodDescriptorProto,
+        ServiceDescriptorProto, SourceCodeInfo,
+    };
+
+    use super::*;
+
+    fn message(name: &str, field: &str) -> DescriptorProto {
+        DescriptorProto {
+            name: Some(name.to_owned()),
+            field: vec![FieldDescriptorProto {
+                name: Some(field.to_owned()),
+                number: Some(1),
+                r#type: Some(Type::String as i32),
+                label: Some(Label::Optional as i32),
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    fn location(path: &[i32], leading_comments: Option<&str>) -> Location {
+        Location {
+            path: path.to_vec(),
+            leading_comments: leading_comments.map(str::to_owned),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn method_comments_survive_a_service_between_messages() {
+        let request = CodeGeneratorRequest {
+            file_to_generate: vec!["greeter.proto".to_owned()],
+            proto_file: vec![FileDescriptorProto {
+                name: Some("greeter.proto".to_owned()),
+                package: Some("example.v1".to_owned()),
+                syntax: Some("proto3".to_owned()),
+                message_type: vec![
+                    message("HelloRequest", "name"),
+                    message("HelloReply", "message"),
+                ],
+                service: vec![ServiceDescriptorProto {
+                    name: Some("Greeter".to_owned()),
+                    method: vec![MethodDescriptorProto {
+                        name: Some("SayHello".to_owned()),
+                        input_type: Some(".example.v1.HelloRequest".to_owned()),
+                        output_type: Some(".example.v1.HelloReply".to_owned()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                source_code_info: Some(SourceCodeInfo {
+                    location: vec![
+                        location(&[], None),
+                        location(&[12], None),
+                        location(&[2], None),
+                        location(&[4, 0], None),
+                        location(&[4, 0, 1], None),
+                        location(&[4, 0, 2, 0, 5], None),
+                        location(&[4, 0, 2, 0], None),
+                        location(&[4, 0, 2, 0, 1], None),
+                        location(&[4, 0, 2, 0, 3], None),
+                        location(&[6, 0], Some(" The greeting service.\n")),
+                        location(&[6, 0, 1], None),
+                        location(&[6, 0, 2, 0], Some(" Sends a greeting.\n")),
+                        location(&[6, 0, 2, 0, 1], None),
+                        location(&[6, 0, 2, 0, 2], None),
+                        location(&[6, 0, 2, 0, 3], None),
+                        location(&[4, 1], None),
+                        location(&[4, 1, 1], None),
+                        location(&[4, 1, 2, 0, 5], None),
+                        location(&[4, 1, 2, 0], None),
+                        location(&[4, 1, 2, 0, 1], None),
+                        location(&[4, 1, 2, 0, 3], None),
+                    ],
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let files = execute(&request.encode_to_vec()).expect("code generation failed");
+        let tonic_rs = files
+            .iter()
+            .find(|f| f.name().ends_with(".tonic.rs"))
+            .map(|f| f.content())
+            .expect("no .tonic.rs generated");
+        let server_start = tonic_rs
+            .find("pub mod greeter_server")
+            .expect("no greeter_server module");
+        let (client, server) = tonic_rs.split_at(server_start);
+
+        assert!(
+            client.contains("Sends a greeting."),
+            "client lost the method comment:\n{tonic_rs}"
+        );
+        assert!(
+            server.contains("Sends a greeting."),
+            "server lost the method comment:\n{tonic_rs}"
+        );
     }
 }

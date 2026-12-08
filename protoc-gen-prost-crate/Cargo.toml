@@ -4,7 +4,6 @@ version = "0.5.0"
 authors = ["Marcus Griep <marcus@griep.us>", "Sienna Meridian Satterwhite <sienna@r3t.io>"]
 description = "Protocol Buffers compiler plugin powered by Prost!"
 repository = "https://github.com/neoeinstein/protoc-gen-prost"
-homepage = "https://github.com/neoeinstein/protoc-gen-prost"
 documentation = "https://docs.rs/protoc-gen-prost"
 license = "Apache-2.0"
 edition = "2021"

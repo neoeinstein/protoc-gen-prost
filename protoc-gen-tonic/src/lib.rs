@@ -299,4 +299,50 @@ mod tests {
             "server lost the method comment:\n{tonic_rs}"
         );
     }
+
+    #[test]
+    fn service_without_comment_gets_no_empty_doc() {
+        let request = CodeGeneratorRequest {
+            file_to_generate: vec!["greeter.proto".to_owned()],
+            proto_file: vec![FileDescriptorProto {
+                name: Some("greeter.proto".to_owned()),
+                package: Some("example.v1".to_owned()),
+                syntax: Some("proto3".to_owned()),
+                message_type: vec![
+                    message("HelloRequest", "name"),
+                    message("HelloReply", "message"),
+                ],
+                service: vec![ServiceDescriptorProto {
+                    name: Some("Greeter".to_owned()),
+                    method: vec![MethodDescriptorProto {
+                        name: Some("SayHello".to_owned()),
+                        input_type: Some(".example.v1.HelloRequest".to_owned()),
+                        output_type: Some(".example.v1.HelloReply".to_owned()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                source_code_info: Some(SourceCodeInfo {
+                    location: vec![location(&[6, 0], None), location(&[6, 0, 2, 0], None)],
+                }),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        let files = execute(&request.encode_to_vec()).expect("code generation failed");
+        let tonic_rs = files
+            .iter()
+            .find(|f| f.name().ends_with(".tonic.rs"))
+            .map(|f| f.content())
+            .expect("no .tonic.rs generated");
+
+        let lines: Vec<&str> = tonic_rs.lines().map(str::trim).collect();
+        assert!(
+            !lines
+                .windows(2)
+                .any(|w| w[0] == "///" && !w[1].starts_with("///")),
+            "generated an empty doc comment:\n{tonic_rs}"
+        );
+    }
 }

@@ -50,10 +50,18 @@ fn get_comments(file: &FileDescriptorProto, path: &[i32]) -> Option<Comments> {
         .ok()?;
     let location = &source_code_info.location[idx];
     Some(Comments {
-        leading: vec![location.leading_comments().to_owned()],
+        leading: non_empty(location.leading_comments()),
         leading_detached: vec![location.leading_detached_comments.clone()],
-        trailing: vec![location.trailing_comments().to_owned()],
+        trailing: non_empty(location.trailing_comments()),
     })
+}
+
+fn non_empty(comment: &str) -> Vec<String> {
+    if comment.is_empty() {
+        Vec::new()
+    } else {
+        vec![comment.to_owned()]
+    }
 }
 
 fn default_comments() -> Comments {

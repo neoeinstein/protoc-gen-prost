@@ -345,4 +345,39 @@ mod tests {
             "generated an empty doc comment:\n{tonic_rs}"
         );
     }
+
+    #[test]
+    fn package_less_service_uses_default_package_filename() {
+        let mut request = CodeGeneratorRequest {
+            file_to_generate: vec!["package_less.proto".to_owned()],
+            proto_file: vec![FileDescriptorProto {
+                name: Some("package_less.proto".to_owned()),
+                syntax: Some("proto3".to_owned()),
+                message_type: vec![
+                    message("PingRequest", "name"),
+                    message("PingResponse", "reply"),
+                ],
+                service: vec![ServiceDescriptorProto {
+                    name: Some("PingService".to_owned()),
+                    method: vec![MethodDescriptorProto {
+                        name: Some("Ping".to_owned()),
+                        input_type: Some(".PingRequest".to_owned()),
+                        output_type: Some(".PingResponse".to_owned()),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+
+        for (filename, expected) in [("_", "_.tonic.rs"), ("custom.rs", "custom.tonic.rs")] {
+            request.parameter = Some(format!("default_package_filename={filename}"));
+            let files = execute(&request.encode_to_vec()).expect("code generation failed");
+            let insertion = files.iter().find(|f| f.name() == filename).unwrap();
+            assert_eq!(insertion.content(), format!("include!(\"{expected}\");\n"));
+            assert!(files.iter().any(|f| f.name() == expected));
+        }
+    }
 }

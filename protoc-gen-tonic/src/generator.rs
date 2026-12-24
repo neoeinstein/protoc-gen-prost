@@ -130,10 +130,10 @@ impl TonicGenerator {
     fn handle_module_request(&self, module: &Module, request: &ModuleRequest) -> Option<Vec<File>> {
         const PROTO_PATH: &str = "super";
 
-        let filename = request
+        let stem = request
             .output_filename()
+            .map(|filename| filename.strip_suffix(".rs").unwrap_or(filename))
             .unwrap_or_else(|| request.proto_package_name());
-        let stem = filename.strip_suffix(".rs").unwrap_or(filename);
         let output_filename = format!("{stem}.tonic.rs");
 
         let services = request

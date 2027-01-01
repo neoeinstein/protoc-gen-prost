@@ -1,6 +1,6 @@
 #![doc = include_str!("../README.md")]
 
-use std::str;
+use std::{collections::HashSet, str};
 
 use prost::Message;
 use prost_types::compiler::CodeGeneratorRequest;
@@ -23,6 +23,7 @@ pub fn execute(raw_request: &[u8]) -> protoc_gen_prost::Result {
         }
     }
     let params = request.parameter().parse::<Parameters>()?;
+    let files_to_generate: HashSet<_> = request.file_to_generate.iter().cloned().collect();
 
     let module_request_set = ModuleRequestSet::new(
         request.file_to_generate,
@@ -35,6 +36,7 @@ pub fn execute(raw_request: &[u8]) -> protoc_gen_prost::Result {
     let resolver = Resolver::new(params.extern_path, params.compile_well_known_types);
     let mut generator = TonicGenerator {
         resolver,
+        files_to_generate,
         generate_server: !params.no_server,
         generate_client: !params.no_client,
         generate_transport: !params.no_transport,
@@ -378,6 +380,89 @@ mod tests {
             let insertion = files.iter().find(|f| f.name() == filename).unwrap();
             assert_eq!(insertion.content(), format!("include!(\"{expected}\");\n"));
             assert!(files.iter().any(|f| f.name() == expected));
+        }
+    }
+
+    /// A file with one service, whose method uses `message_type` as request and response
+    fn service_file(
+        name: &str,
+        package: &str,
+        service: &str,
+        message_type: &str,
+        dependency: &[&str],
+    ) -> FileDescriptorProto {
+        FileDescriptorProto {
+            name: Some(name.to_owned()),
+            package: Some(package.to_owned()),
+            syntax: Some("proto3".to_owned()),
+            dependency: dependency.iter().map(|&d| d.to_owned()).collect(),
+            message_type: vec![message(&format!("{service}Message"), "name")],
+            service: vec![ServiceDescriptorProto {
+                name: Some(service.to_owned()),
+                method: vec![MethodDescriptorProto {
+                    name: Some("Call".to_owned()),
+                    input_type: Some(message_type.to_owned()),
+                    output_type: Some(message_type.to_owned()),
+                    ..Default::default()
+                }],
+                ..Default::default()
+            }],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn imported_services_are_not_generated() {
+        let mut request = CodeGeneratorRequest {
+            proto_file: vec![
+                service_file("other.proto", "other", "Other", ".other.OtherMessage", &[]),
+                service_file(
+                    "imported.proto",
+                    "example",
+                    "Imported",
+                    ".example.ImportedMessage",
+                    &[],
+                ),
+                service_file(
+                    "target.proto",
+                    "example",
+                    "Target",
+                    ".example.ImportedMessage",
+                    &["other.proto", "imported.proto"],
+                ),
+            ],
+            ..Default::default()
+        };
+
+        for parameter in ["", "no_include"] {
+            request.parameter = Some(parameter.to_owned());
+
+            request.file_to_generate = vec!["target.proto".to_owned()];
+            let files = execute(&request.encode_to_vec()).expect("code generation failed");
+            let tonic_files: Vec<_> = files
+                .iter()
+                .filter(|f| f.name().ends_with(".tonic.rs"))
+                .collect();
+            assert_eq!(tonic_files.len(), 1, "generated a file for an import");
+            assert_eq!(tonic_files[0].name(), "example/example.tonic.rs");
+            let content = tonic_files[0].content();
+            assert!(content.contains("pub mod target_client"));
+            assert!(content.contains("pub mod target_server"));
+            assert!(content.contains("super::ImportedMessage"));
+            assert!(
+                !content.contains("pub mod imported_"),
+                "generated an imported service:\n{content}"
+            );
+
+            request.file_to_generate = vec!["imported.proto".to_owned(), "target.proto".to_owned()];
+            let files = execute(&request.encode_to_vec()).expect("code generation failed");
+            let content = files
+                .iter()
+                .find(|f| f.name() == "example/example.tonic.rs")
+                .map(|f| f.content())
+                .expect("no .tonic.rs generated");
+            assert!(content.contains("pub mod target_server"));
+            assert!(content.contains("pub mod imported_server"));
         }
     }
 }

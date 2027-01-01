@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use proc_macro2::TokenStream;
 use prost_build::{Method, Module, Service};
 use prost_types::{
@@ -12,6 +14,8 @@ use crate::{resolver::Resolver, util};
 
 pub(crate) struct TonicGenerator {
     pub(crate) resolver: Resolver,
+    /// Names of the files to generate services for. The request also contains their imports.
+    pub(crate) files_to_generate: HashSet<String>,
     pub(crate) generate_server: bool,
     pub(crate) generate_client: bool,
     pub(crate) generate_transport: bool,
@@ -130,14 +134,14 @@ impl TonicGenerator {
     fn handle_module_request(&self, module: &Module, request: &ModuleRequest) -> Option<Vec<File>> {
         const PROTO_PATH: &str = "super";
 
-        let stem = request
-            .output_filename()
-            .map(|filename| filename.strip_suffix(".rs").unwrap_or(filename))
-            .unwrap_or_else(|| request.proto_package_name());
+        // Without an output filename, the module only contains imported files.
+        let filename = request.output_filename()?;
+        let stem = filename.strip_suffix(".rs").unwrap_or(filename);
         let output_filename = format!("{stem}.tonic.rs");
 
         let services = request
             .files()
+            .filter(|file| self.files_to_generate.contains(file.name()))
             .flat_map(|file| {
                 file.service
                     .iter()
